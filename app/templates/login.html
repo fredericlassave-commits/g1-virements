@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}Connexion — Ğ1 Virements{% endblock %}
+{% block content %}
+<section class="card narrow">
+  <h1>Connexion</h1>
+  <p class="muted">Accès réservé aux comptes créés par l'administrateur.</p>
+  <form method="post" action="{{ base }}/login">
+    <label for="username">Identifiant</label>
+    <input id="username" name="username" autocomplete="username" required autofocus>
+    <label for="password">Mot de passe</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
+    <button type="submit" class="primary">Se connecter</button>
+  </form>
+  <p class="small"><a href="{{ base }}/forgot-password">Mot de passe oublié ?</a></p>
+</section>
+{% endblock %}

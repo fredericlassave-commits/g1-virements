@@ -1,0 +1,204 @@
+{% extends "base.html" %}
+{% block title %}Virements récurrents — Ğ1 Virements{% endblock %}
+{% set labels = {'ok':'✅ exécuté','dry_run':'🧪 simulé','insufficient':'⚠️ solde insuffisant',
+                 'below_deposit':'🏦 sous le dépôt existentiel',
+                 'error':'❌ erreur','skipped':'⏭️ ignoré','already_done':'🔁 déjà fait'} %}
+{% block content %}
+<section class="card">
+  <h1>Virements récurrents</h1>
+  <p class="flash {{ 'ok' if mode == 'live' else 'ko' }}">
+    Mode d'exécution : <strong>{{ mode }}</strong>
+    {% if mode != 'live' %}
+      — les échéances sont <strong>simulées</strong> : aucun ĞT n'est transféré.
+    {% else %}
+      — exécution réelle <strong>active</strong>.
+    {% endif %}
+  </p>
+  {% if sched_status.running and sched_status.jobs %}
+    <p class="muted small">Planificateur actif — prochain passage automatique :
+      {{ sched_status.jobs[0].next_run }}</p>
+  {% else %}
+    <p class="muted small">Planificateur inactif.</p>
+  {% endif %}
+  <form method="post" action="{{ base }}/transfers/run" class="inline">
+    <input type="hidden" name="csrf" value="{{ user.csrf }}">
+    <button type="submit">Simuler les échéances du {{ today }}</button>
+  </form>
+  <p class="muted small">Contrôle les échéances du jour pour tous vos virements actifs et
+    journalise le résultat dans l'historique ci-dessous. En mode simulé, aucun ĞT n'est transféré.</p>
+</section>
+
+<section class="card">
+  <h2>Créer un virement récurrent</h2>
+  <p class="muted small">Seuls le <strong>destinataire</strong> et le <strong>montant</strong> sont
+    obligatoires. Le virement est créé <strong>actif</strong> : vous pouvez le suspendre à tout moment.</p>
+  <form method="post" action="{{ base }}/transfers">
+    <input type="hidden" name="csrf" value="{{ user.csrf }}">
+
+    <label for="recipient">Destinataire <span class="muted">(obligatoire)</span></label>
+    <input id="recipient" name="recipient" placeholder="g1…" required>
+    <p class="muted small">Adresse Ğ1 du bénéficiaire : elle commence par « g1 » et compte
+      environ 47 caractères.</p>
+
+    <label for="amount">Montant <span class="muted">(obligatoire)</span></label>
+    <input id="amount" name="amount" inputmode="decimal" placeholder="ex. 12,50" required>
+
+    <label for="unit">Unité du montant</label>
+    <select id="unit" name="unit">
+      <option value="g1">ĞT — monnaie courante (2 décimales)</option>
+      <option value="ud">DU — dividende universel (valeur revalorisée chaque jour)</option>
+    </select>
+
+    <label for="periodicity">Périodicité</label>
+    <select id="periodicity" name="periodicity">
+      <option value="monthly">Mensuel</option>
+      <option value="weekly">Hebdomadaire</option>
+      <option value="daily">Tous les N jours</option>
+    </select>
+
+    <div data-period="monthly">
+      <label for="day_of_month">Jour du mois (1 à 28)</label>
+      <input id="day_of_month" name="day_of_month" type="number" min="1" max="28" placeholder="1">
+      <p class="muted small">Le virement part chaque mois à cette date. Le maximum est 28 pour
+        qu'elle existe dans tous les mois.</p>
+    </div>
+
+    <div data-period="weekly">
+      <label for="weekday">Jour de la semaine</label>
+      <select id="weekday" name="weekday">
+        <option value="0">lundi</option><option value="1">mardi</option>
+        <option value="2">mercredi</option><option value="3">jeudi</option>
+        <option value="4">vendredi</option><option value="5">samedi</option>
+        <option value="6">dimanche</option>
+      </select>
+      <p class="muted small">Le virement part chaque semaine ce jour-là.</p>
+    </div>
+
+    <div data-period="daily">
+      <label for="every_n_days">Intervalle en jours</label>
+      <input id="every_n_days" name="every_n_days" type="number" min="1" placeholder="ex. 30">
+      <p class="muted small">Un virement tous les N jours, à partir de la date de début.</p>
+    </div>
+
+    <label for="start_date">Date de début</label>
+    <input id="start_date" name="start_date" type="date">
+    <p class="muted small">Laisser vide pour commencer aujourd'hui.</p>
+
+    <label for="end_date">Date de fin <span class="muted">(facultatif)</span></label>
+    <input id="end_date" name="end_date" type="date">
+    <p class="muted small">Au-delà de cette date, le virement n'est plus exécuté.</p>
+
+    <label for="max_occurrences">Limite d'occurrences <span class="muted">(facultatif)</span></label>
+    <input id="max_occurrences" name="max_occurrences" type="number" min="1" placeholder="illimité">
+    <p class="muted small">Nombre total d'exécutions (simulations comprises) avant arrêt
+      automatique. Vide = aucune limite.</p>
+
+    <label for="label">Libellé <span class="muted">(facultatif)</span></label>
+    <input id="label" name="label" placeholder="ex. loyer de {mois}">
+    <p class="muted small">Affiché dans vos listes et enregistré avec chaque exécution.
+      <strong>Balises dynamiques</strong>, remplacées au moment de l'exécution (heure de Paris) :
+      <span class="mono">{date}</span> → 09/12/2026 ·
+      <span class="mono">{heure}</span> → 08:00 ·
+      <span class="mono">{jour}</span> → 09 ·
+      <span class="mono">{jour_semaine}</span> → mercredi ·
+      <span class="mono">{mois}</span> → décembre ·
+      <span class="mono">{mois_num}</span> → 12 ·
+      <span class="mono">{annee}</span> → 2026 ·
+      <span class="mono">{echeance}</span> → date d'échéance prévue.
+      Une balise inconnue est laissée telle quelle.</p>
+
+    <label for="keep_alive" title="Un compte Ğ1 doit conserver au moins 1,00 Ğ1/ĞT : en dessous, le compte est supprimé et ne peut plus rien recevoir.">
+      <input id="keep_alive" type="checkbox" name="keep_alive" value="1" checked>
+      Conserver le dépôt existentiel (1,00 Ğ1/ĞT) pour éviter la suppression du compte
+    </label>
+    <p class="muted small">Sur la blockchain Ğ1, un compte doit toujours détenir au moins
+      <strong>1,00 Ğ1/ĞT</strong>. Si le solde tombe à zéro après le virement, le compte du
+      portefeuille est supprimé et ne peut plus recevoir de monnaie. Ne décochez que si vous
+      voulez réellement vider le compte.</p>
+
+    <button type="submit" class="primary">Créer le virement</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2>Mes virements ({{ items|length }})</h2>
+  {% if not items %}<p class="muted">Aucun virement récurrent pour l'instant.</p>{% endif %}
+  {% for it in items %}
+  <div class="transfer {{ '' if it.t.is_active else 'off' }}">
+    <div class="trow">
+      <strong>{{ it.amount }}</strong> → <span class="mono">{{ it.t.recipient }}</span>
+      <span class="badge">{{ it.period }}</span>
+      {% if it.t.is_active %}<span class="badge ok">actif</span>
+      {% else %}<span class="badge ko">suspendu</span>{% endif %}
+      {% if it.t.label %}<span class="muted small">« {{ it.t.label }} »</span>{% endif %}
+    </div>
+    <p class="muted small">
+      Prochaine échéance : <strong>{{ it.next or '—' }}</strong>
+      · du {{ it.t.start_date }}{% if it.t.end_date %} au {{ it.t.end_date }}{% endif %}
+      {% if it.t.max_occurrences %} · max {{ it.t.max_occurrences }} occurrence(s){% endif %}
+      · {{ it.ok_count }} exécution(s) réussie(s)
+      · dépôt existentiel {{ 'conservé' if it.t.keep_alive else 'NON conservé (le compte peut être supprimé)' }}
+    </p>
+    <div class="row wrap">
+      <a class="btn" href="{{ base }}/transfers/{{ it.t.id }}/edit">Modifier</a>
+      <form method="post" action="{{ base }}/transfers/{{ it.t.id }}/simulate" class="inline">
+        <input type="hidden" name="csrf" value="{{ user.csrf }}">
+        <button type="submit">Simuler maintenant</button>
+      </form>
+      {% if mode == 'live' %}
+      <form method="post" action="{{ base }}/transfers/{{ it.t.id }}/execute" class="inline"
+            data-confirm="Exécuter RÉELLEMENT le virement #{{ it.t.id }} maintenant ?&#10;&#10;{{ it.amount }} → {{ it.t.recipient }}&#10;Transaction signée et soumise à la blockchain : IRRÉVERSIBLE.">
+        <input type="hidden" name="csrf" value="{{ user.csrf }}">
+        <button type="submit" class="exec">⚡ Exécuter maintenant</button>
+      </form>
+      {% endif %}
+      <form method="post" action="{{ base }}/transfers/{{ it.t.id }}/toggle" class="inline">
+        <input type="hidden" name="csrf" value="{{ user.csrf }}">
+        <button type="submit">{{ 'Suspendre' if it.t.is_active else 'Activer' }}</button>
+      </form>
+      <form method="post" action="{{ base }}/transfers/{{ it.t.id }}/delete" class="inline"
+            data-confirm="Supprimer ce virement et tout son historique ?">
+        <input type="hidden" name="csrf" value="{{ user.csrf }}">
+        <button type="submit" class="danger">Supprimer</button>
+      </form>
+    </div>
+    {% if it.history %}
+    <ul class="hist">
+      {% for e in it.history %}
+      <li><span class="muted small">{{ e.executed_at }}</span>
+        {{ labels.get(e.status, e.status) }}
+        {% if e.amount %}— {{ fmt(e.amount, e.unit) }}{% endif %}
+        {% if e.message %}<span class="muted small">({{ e.message }})</span>{% endif %}
+        {% if e.label %}<span class="muted small">· libellé « {{ e.label }} »</span>{% endif %}</li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </div>
+  {% endfor %}
+</section>
+
+<section class="card">
+  <h2>Dernières exécutions (20)</h2>
+  {% if not recent %}<p class="muted">Aucune exécution enregistrée.</p>{% else %}
+  <table>
+    <thead><tr><th>Date</th><th>#</th><th>Destinataire</th><th>Montant</th><th>Statut</th><th>Détail</th></tr></thead>
+    <tbody>
+    {% for e in recent %}
+      <tr>
+        <td class="muted small">{{ e.executed_at }}</td>
+        <td>{{ e.transfer_id }}</td>
+        <td class="mono">{{ e.recipient[:16] }}…</td>
+        <td>{{ fmt(e.amount, e.unit) }}</td>
+        <td>{{ labels.get(e.status, e.status) }}</td>
+        <td class="muted small">{{ e.message or '' }}{% if e.label %} · libellé « {{ e.label }} »{% endif %}{% if e.tx_hash %} tx {{ e.tx_hash[:12] }}…{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</section>
+
+{# Affichage conditionnel des champs selon la périodicité. Fichier externe
+   obligatoire : la CSP du service est `script-src 'self'` (pas d'inline). #}
+<script src="{{ base }}/static/transfers.js" defer></script>
+{% endblock %}

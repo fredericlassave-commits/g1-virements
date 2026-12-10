@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}Tableau de bord — Ğ1 Virements{% endblock %}
+{% block content %}
+<section class="card">
+  <h1>Mon portefeuille</h1>
+  {% if wallet %}
+  <div class="wallet">
+    <div>
+      <p class="muted">Adresse publique ĞTest — alimentez ce compte depuis Ğecko :</p>
+      <p class="address">{{ wallet.address }}</p>
+      <p class="muted small">Libellé : {{ wallet.label or '—' }}</p>
+      {% if balance and balance.total_balance is defined %}
+        <p class="balance">
+          {{ "%.2f"|format(balance.total_balance / 100) }} {{ balance.token_symbol }}
+          <span class="muted small">(dont {{ "%.2f"|format(balance.transferable_balance / 100) }} transférables)</span>
+        </p>
+      {% elif balance_error %}
+        <p class="flash ko">Solde indisponible : {{ balance_error }}</p>
+      {% else %}
+        <p class="muted">Solde : —</p>
+      {% endif %}
+    </div>
+    {% if qr %}<img class="qr" src="{{ qr }}" alt="QR code de l'adresse" width="168" height="168">{% endif %}
+  </div>
+  {% else %}
+  <p class="flash ko">Aucun portefeuille associé à ce compte.</p>
+  {% endif %}
+</section>
+
+{% if revealed_seed %}
+<section class="card">
+  <h2>Seed de votre portefeuille</h2>
+  <p class="flash ko">À conserver hors ligne. Toute personne qui possède ce seed contrôle les fonds.</p>
+  <pre class="seed">{{ revealed_seed }}</pre>
+</section>
+{% endif %}
+
+<section class="card">
+  <h2>Virements récurrents</h2>
+  <p class="muted">Disponible à l'étape suivante (création, périodicité, historique des exécutions).</p>
+</section>
+
+<section class="card">
+  <h2>Exporter le seed</h2>
+  <p class="muted small">Ressaisissez votre mot de passe pour afficher le seed une seule fois.</p>
+  <form method="post" action="{{ base }}/wallet/export" class="row">
+    <input type="hidden" name="csrf" value="{{ user.csrf }}">
+    <input name="password" type="password" placeholder="Mot de passe" autocomplete="current-password" required>
+    <button type="submit">Afficher le seed</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2>Changer mon mot de passe</h2>
+  <form method="post" action="{{ base }}/account/password" class="row wrap">
+    <input type="hidden" name="csrf" value="{{ user.csrf }}">
+    <input name="current" type="password" placeholder="Mot de passe actuel" autocomplete="current-password" required>
+    <input name="new" type="password" placeholder="Nouveau (10 caractères min.)" autocomplete="new-password" required>
+    <button type="submit">Changer</button>
+  </form>
+</section>
+{% endblock %}

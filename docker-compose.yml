@@ -1,0 +1,81 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# Service multi-utilisateurs de virements automatiques Ğ1 / ĞTest
+# FastAPI + SQLite + Ğ1cli (Duniter v2s) — voir README.md
+# ─────────────────────────────────────────────────────────────────────────────
+# ⚠️ Le volume est déclaré via G1_DATA_DIR, un chemin HÔTE ABSOLU et OBLIGATOIRE
+#    (défini dans .env). Un chemin relatif (./data) serait résolu par le client
+#    Compose depuis son répertoire courant, ce qui peut créer un répertoire vide
+#    au mauvais endroit et laisser la base introuvable.
+name: g1-virements
+
+services:
+  g1-virements:
+    build:
+      context: .
+    image: g1-virements:latest
+    container_name: g1-virements
+    restart: unless-stopped
+    # UID/GID alignés sur l'utilisateur hôte propriétaire du volume de données
+    # (1000 par défaut). Sans cet alignement, SQLite ne peut pas écrire app.db.
+    user: "1000:1000"
+    # Exposition STRICTEMENT loopback sur l'hôte : le reverse proxy
+    # (Tailscale serve/funnel, Caddy, nginx…) proxifie depuis 127.0.0.1:8086,
+    # aucune exposition LAN.
+    ports:
+      - "127.0.0.1:8086:8086"
+    environment:
+      TZ: Europe/Paris
+      DATA_DIR: /data
+      # g1cli (dont on n'utilise pas le vault) écrit sous $HOME : redirigé vers /tmp.
+      HOME: /tmp
+      # dry_run (défaut) = aucune transaction réelle ; live = exécution effective.
+      EXECUTION_MODE: ${EXECUTION_MODE:-dry_run}
+      SCHEDULE_HOUR: ${SCHEDULE_HOUR:-8}
+      # le build gtest 0.6.1 ne connaît pas --comment
+      G1CLI_COMMENT: "0"
+      # Jeton partagé exigé par /api/ha/state (capteurs Home Assistant).
+      HA_API_TOKEN: ${HA_API_TOKEN:-}
+      # Préfixe public sous lequel le service est publié (reverse proxy `--set-path`).
+      BASE_PATH: ${BASE_PATH:-}
+      G1CLI_BIN: /usr/local/bin/g1cli
+      # ĞTest d'abord ; bascule Ğ1 = changement de ces 2 valeurs
+      G1_NETWORK: ${G1_NETWORK:-gtest}
+      # Ğ1cli/subxt REFUSE `ws://` non-loopback (erreur InsecureUrl) : on passe
+      # par le pont TCP local du conteneur (app/rpc_bridge.py), qui relaie vers
+      # le nœud via le réseau Docker. Voir README.md.
+      # `-` (et non `:-`) : RPC_URL défini mais VIDE ⇒ aucune URL n'est passée
+      # et Ğ1cli utilise les endpoints publics par défaut de `-n <réseau>`.
+      # C'est la forme à utiliser pour la bascule Ğ1 mainnet.
+      RPC_URL: ${RPC_URL-ws://127.0.0.1:9944}
+      RPC_BRIDGE_TARGET_HOST: ${RPC_BRIDGE_TARGET_HOST:-duniter-gtest}
+      RPC_BRIDGE_TARGET_PORT: "9944"
+      MASTER_KEY: ${MASTER_KEY:?MASTER_KEY manquante dans .env}
+      # ── SMTP : invitations par e-mail + « mot de passe oublié » ──────────
+      # Valeurs propres à votre déploiement (jamais versionnées).
+      # SMTP_SECURE=true ⇒ SSL implicite (port 465) ; false ⇒ STARTTLS (587).
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-465}
+      SMTP_SECURE: ${SMTP_SECURE:-true}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      # URL publique absolue utilisée dans les liens des courriels.
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
+    volumes:
+      # Chemin HÔTE absolu, fourni par .env (obligatoire : voir README.md).
+      - ${G1_DATA_DIR:?G1_DATA_DIR manquante dans .env}:/data
+    networks:
+      - default
+      # RPC Duniter : joint par le réseau Docker (le nœud n'écoute PAS sur le LAN,
+      # son RPC est publié sur 127.0.0.1:9944 de l'hôte uniquement).
+      - duniter-gtest_default
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8086/healthz', timeout=5)"]
+      interval: 30s
+      timeout: 8s
+      retries: 3
+      start_period: 15s
+
+networks:
+  duniter-gtest_default:
+    external: true

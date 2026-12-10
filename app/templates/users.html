@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+{% block title %}Utilisateurs — Ğ1 Virements{% endblock %}
+{% block content %}
+<section class="card">
+  <h1>Utilisateurs</h1>
+  <table>
+    <thead>
+      <tr><th>#</th><th>Identifiant</th><th>E-mail</th><th>Rôle</th><th>État</th><th>Adresse ĞTest</th><th>Dernière connexion</th><th></th></tr>
+    </thead>
+    <tbody>
+    {% for u in users %}
+      <tr>
+        <td>{{ u.id }}</td>
+        <td>{{ u.username }}</td>
+        <td class="mono small">{{ u.email or '—' }}</td>
+        <td>{{ 'admin' if u.role == 'admin' else 'utilisateur' }}</td>
+        <td>{{ 'actif' if u.is_active else 'désactivé' }}</td>
+        <td class="mono">{{ u.address or '—' }}</td>
+        <td class="muted small">{{ u.last_login_at or 'jamais' }}</td>
+        <td>
+          <form method="post" action="{{ base }}/admin/users/{{ u.id }}/toggle" class="inline">
+            <input type="hidden" name="csrf" value="{{ user.csrf }}">
+            <button type="submit" class="linkbtn">{{ 'Désactiver' if u.is_active else 'Activer' }}</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<section class="card">
+  <h2>Envoyer une invitation</h2>
+  <p class="muted small">L'invité reçoit un lien personnel valable 48 heures : il choisit lui-même son
+    identifiant et son mot de passe, et un portefeuille ĞTest lui est attribué automatiquement.</p>
+  {% if not mail.configured %}
+  <p class="flash ko">Envoi indisponible : configuration SMTP incomplète
+    (SMTP_HOST, SMTP_USER, SMTP_PASSWORD, SMTP_FROM).</p>
+  {% endif %}
+  <form method="post" action="{{ base }}/admin/invitations" class="row wrap">
+    <input type="hidden" name="csrf" value="{{ user.csrf }}">
+    <input name="email" type="email" placeholder="adresse@exemple.fr" required>
+    <select name="role">
+      <option value="user">utilisateur</option>
+      <option value="admin">administrateur</option>
+    </select>
+    <button type="submit" class="primary">Envoyer l'invitation</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2>Invitations <span class="muted small">— {{ pending }} en attente</span></h2>
+  {% if invites %}
+  <table>
+    <thead>
+      <tr><th>#</th><th>E-mail</th><th>Rôle</th><th>Envoyée par</th><th>Expire le (UTC)</th><th>État</th><th></th></tr>
+    </thead>
+    <tbody>
+    {% for i in invites %}
+      <tr>
+        <td>{{ i.row.id }}</td>
+        <td class="mono small">{{ i.row.email }}</td>
+        <td>{{ 'admin' if i.row.role == 'admin' else 'utilisateur' }}</td>
+        <td class="small">{{ i.row.created_by or '—' }}</td>
+        <td class="muted small">{{ i.row.expires_at }}</td>
+        <td>{{ i.state }}</td>
+        <td>
+          {% if i.state == 'en attente' %}
+          <form method="post" action="{{ base }}/admin/invitations/{{ i.row.id }}/revoke" class="inline">
+            <input type="hidden" name="csrf" value="{{ user.csrf }}">
+            <button type="submit" class="linkbtn">Révoquer</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">Aucune invitation pour l'instant.</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Créer un utilisateur (procédure de secours)</h2>
+  <p class="muted small">Sans passer par un courriel : un portefeuille ĞTest dédié est généré
+    automatiquement (clé chiffrée sur le serveur).</p>
+  <form method="post" action="{{ base }}/admin/users" class="row wrap">
+    <input type="hidden" name="csrf" value="{{ user.csrf }}">
+    <input name="username" placeholder="Identifiant" required>
+    <input name="email" type="email" placeholder="E-mail (facultatif)">
+    <input name="password" type="password" placeholder="Mot de passe (10 min.)" required>
+    <select name="role">
+      <option value="user">utilisateur</option>
+      <option value="admin">administrateur</option>
+    </select>
+    <button type="submit" class="primary">Créer</button>
+  </form>
+</section>
+{% endblock %}

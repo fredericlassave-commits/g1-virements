@@ -1,0 +1,69 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# g1-virements — fichiers exclus du versionnement
+# Règle d'or : aucun secret, aucune donnée utilisateur, aucune sauvegarde locale
+# ne doit jamais entrer dans le dépôt. Voir README.md § Sécurité.
+# ─────────────────────────────────────────────────────────────────────────────
+
+# ── Secrets et configuration locale ─────────────────────────────────────────
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets.yaml
+
+# ── Données applicatives et bases SQLite ────────────────────────────────────
+# Contient app.db (comptes, portefeuilles chiffrés, historique) + journaux WAL.
+data/
+*.db
+*.db-shm
+*.db-wal
+*.db-journal
+*.sqlite
+*.sqlite3
+*.sqlite3-shm
+*.sqlite3-wal
+
+# ── Sauvegardes et fichiers temporaires ─────────────────────────────────────
+*.bak
+*.bak_*
+*.orig
+*.rej
+*.tmp
+*.temp
+*.swp
+*.swo
+*~
+tmp/
+temp/
+backup/
+backups/
+*.log
+
+# ── Scripts de test locaux (contiennent des adresses ĞTest réelles) ─────────
+app/test_ud_*.py
+app/test_ud_*.py.bak_*
+
+# ── Python ──────────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# ── Éditeurs et systèmes d'exploitation ─────────────────────────────────────
+.DS_Store
+._*
+Thumbs.db
+.idea/
+.vscode/
+
+# ── Divers ──────────────────────────────────────────────────────────────────
+# Surcharge locale de Compose (chemins, ports, secrets de développement).
+docker-compose.override.yml

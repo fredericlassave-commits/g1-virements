@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Créer mon compte — Ğ1 Virements{% endblock %}
+{% block content %}
+<section class="card narrow">
+  <h1>Créer mon compte</h1>
+  {% if token %}
+  <p class="muted">Invitation pour <strong class="mono">{{ email }}</strong>.
+    Choisissez votre identifiant et votre mot de passe : un portefeuille ĞTest vous sera
+    attribué automatiquement.</p>
+  <form method="post" action="{{ base }}/register">
+    <input type="hidden" name="token" value="{{ token }}">
+    <label for="username">Identifiant</label>
+    <input id="username" name="username" autocomplete="username" required autofocus
+           minlength="3" maxlength="32" pattern="[A-Za-z0-9._-]{3,32}">
+    <p class="muted small">3 à 32 caractères : lettres, chiffres, point, tiret ou souligné.</p>
+    <label for="password">Mot de passe</label>
+    <input id="password" name="password" type="password" autocomplete="new-password"
+           required minlength="10">
+    <label for="confirm">Confirmation</label>
+    <input id="confirm" name="confirm" type="password" autocomplete="new-password"
+           required minlength="10">
+    <p class="muted small">10 caractères minimum.</p>
+    <button type="submit" class="primary">Créer mon compte</button>
+  </form>
+  {% else %}
+  <p class="muted">Ce lien d'invitation n'est plus valable. Demandez une nouvelle invitation
+    à l'administrateur du service.</p>
+  <p class="small"><a href="{{ base }}/login">Retour à la connexion</a></p>
+  {% endif %}
+</section>
+{% endblock %}

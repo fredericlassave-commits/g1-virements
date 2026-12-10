@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Ğ1 Virements{% endblock %}</title>
+<link rel="stylesheet" href="{{ base }}/static/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">Ğ1&nbsp;Virements <span class="badge">v{{ version }}</span></div>
+  {% if user %}
+  <nav>
+    <a href="{{ base }}/dashboard">Tableau de bord</a>
+    <a href="{{ base }}/transfers">Virements</a>
+    {% if user.r == 'admin' %}<a href="{{ base }}/admin/users">Utilisateurs</a>{% endif %}
+    <form method="post" action="{{ base }}/logout" class="inline">
+      <input type="hidden" name="csrf" value="{{ user.csrf }}">
+      <button type="submit" class="linkbtn">Déconnexion ({{ user.u }})</button>
+    </form>
+  </nav>
+  {% endif %}
+</header>
+<main>
+  {% if notice %}<p class="flash ok">{{ notice }}</p>{% endif %}
+  {% if error %}<p class="flash ko">{{ error }}</p>{% endif %}
+  {% block content %}{% endblock %}
+</main>
+<footer>
+  Service de virements Ğ1 — réseau <strong>ĞTest</strong> · {{ service }} v{{ version }}
+</footer>
+</body>
+</html>
