@@ -5,7 +5,7 @@
   <h1>Utilisateurs</h1>
   <table>
     <thead>
-      <tr><th>#</th><th>Identifiant</th><th>E-mail</th><th>Rôle</th><th>État</th><th>Adresse ĞTest</th><th>Dernière connexion</th><th></th></tr>
+      <tr><th>#</th><th>Identifiant</th><th>E-mail</th><th>Rôle</th><th>État</th><th>Adresse {{ network }}</th><th>Dernière connexion</th><th></th></tr>
     </thead>
     <tbody>
     {% for u in users %}
@@ -32,7 +32,7 @@
 <section class="card">
   <h2>Envoyer une invitation</h2>
   <p class="muted small">L'invité reçoit un lien personnel valable 48 heures : il choisit lui-même son
-    identifiant et son mot de passe, et un portefeuille ĞTest lui est attribué automatiquement.</p>
+    identifiant et son mot de passe, et un portefeuille {{ network }} lui est attribué automatiquement.</p>
   {% if not mail.configured %}
   <p class="flash ko">Envoi indisponible : configuration SMTP incomplète
     (SMTP_HOST, SMTP_USER, SMTP_PASSWORD, SMTP_FROM).</p>
@@ -83,7 +83,7 @@
 
 <section class="card">
   <h2>Créer un utilisateur (procédure de secours)</h2>
-  <p class="muted small">Sans passer par un courriel : un portefeuille ĞTest dédié est généré
+  <p class="muted small">Sans passer par un courriel : un portefeuille {{ network }} dédié est généré
     automatiquement (clé chiffrée sur le serveur).</p>
   <form method="post" action="{{ base }}/admin/users" class="row wrap">
     <input type="hidden" name="csrf" value="{{ user.csrf }}">

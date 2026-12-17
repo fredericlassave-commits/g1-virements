@@ -9,11 +9,13 @@
   <p class="flash {{ 'ok' if mode == 'live' else 'ko' }}">
     Mode d'exécution : <strong>{{ mode }}</strong>
     {% if mode != 'live' %}
-      — les échéances sont <strong>simulées</strong> : aucun ĞT n'est transféré.
+      — les échéances sont <strong>simulées</strong> : aucun {{ coin }} n'est transféré.
     {% else %}
       — exécution réelle <strong>active</strong>.
     {% endif %}
   </p>
+  <p class="muted small">Réseau : <strong>{{ network }}</strong>{% if node %}
+    · nœud RPC actif : <span class="mono">{{ node }}</span>{% endif %}</p>
   {% if sched_status.running and sched_status.jobs %}
     <p class="muted small">Planificateur actif — prochain passage automatique :
       {{ sched_status.jobs[0].next_run }}</p>
@@ -25,7 +27,7 @@
     <button type="submit">Simuler les échéances du {{ today }}</button>
   </form>
   <p class="muted small">Contrôle les échéances du jour pour tous vos virements actifs et
-    journalise le résultat dans l'historique ci-dessous. En mode simulé, aucun ĞT n'est transféré.</p>
+    journalise le résultat dans l'historique ci-dessous. En mode simulé, aucun {{ coin }} n'est transféré.</p>
 </section>
 
 <section class="card">
@@ -45,7 +47,7 @@
 
     <label for="unit">Unité du montant</label>
     <select id="unit" name="unit">
-      <option value="g1">ĞT — monnaie courante (2 décimales)</option>
+      <option value="g1">{{ coin }} — monnaie courante (2 décimales)</option>
       <option value="ud">DU — dividende universel (valeur revalorisée chaque jour)</option>
     </select>
 
@@ -107,12 +109,12 @@
       <span class="mono">{echeance}</span> → date d'échéance prévue.
       Une balise inconnue est laissée telle quelle.</p>
 
-    <label for="keep_alive" title="Un compte Ğ1 doit conserver au moins 1,00 Ğ1/ĞT : en dessous, le compte est supprimé et ne peut plus rien recevoir.">
+    <label for="keep_alive" title="Un compte Ğ1 doit conserver au moins 1,00 {{ coin }} : en dessous, le compte est supprimé et ne peut plus rien recevoir.">
       <input id="keep_alive" type="checkbox" name="keep_alive" value="1" checked>
-      Conserver le dépôt existentiel (1,00 Ğ1/ĞT) pour éviter la suppression du compte
+      Conserver le dépôt existentiel (1,00 {{ coin }}) pour éviter la suppression du compte
     </label>
     <p class="muted small">Sur la blockchain Ğ1, un compte doit toujours détenir au moins
-      <strong>1,00 Ğ1/ĞT</strong>. Si le solde tombe à zéro après le virement, le compte du
+      <strong>1,00 {{ coin }}</strong>. Si le solde tombe à zéro après le virement, le compte du
       portefeuille est supprimé et ne peut plus recevoir de monnaie. Ne décochez que si vous
       voulez réellement vider le compte.</p>
 

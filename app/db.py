@@ -99,6 +99,23 @@ CREATE TABLE IF NOT EXISTS password_resets (
     ip         TEXT
 );
 
+-- ── Nœuds RPC Ğ1 : roue de secours (cf. app/nodes.py) ──────────────────────
+-- Liste ORDONNÉE : `position` fixe l'ordre d'essai. Amorcée depuis la variable
+-- `RPC_NODES` au premier démarrage, puis modifiable depuis l'interface
+-- d'administration (/admin/nodes). `latency_ms`/`last_error` alimentent
+-- l'affichage de l'état de chaque nœud.
+CREATE TABLE IF NOT EXISTS rpc_nodes (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    url        TEXT    NOT NULL UNIQUE,
+    position   INTEGER NOT NULL DEFAULT 0,
+    is_enabled INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT    NOT NULL,
+    last_ok_at TEXT,
+    last_error TEXT,
+    latency_ms INTEGER
+);
+
+CREATE INDEX IF NOT EXISTS idx_rpc_nodes_position ON rpc_nodes(position);
 CREATE INDEX IF NOT EXISTS idx_exec_transfer ON executions(transfer_id, due_date DESC);
 CREATE INDEX IF NOT EXISTS idx_audit_at ON audit_log(at DESC);
 CREATE INDEX IF NOT EXISTS idx_invitations_email ON invitations(email);

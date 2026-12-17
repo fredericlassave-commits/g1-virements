@@ -15,18 +15,14 @@ import sys
 
 import auth
 import db
-from g1cli import G1Cli, G1CliError
+import nodes
 
 
 def _create_wallet(conn, user_id: int, label: str = "Portefeuille principal") -> str:
     import crypto
-    import os
     seed = crypto.generate_seed()
-    client = G1Cli(
-        binary=os.environ.get("G1CLI_BIN", "/usr/local/bin/g1cli"),
-        network=os.environ.get("G1_NETWORK", "gtest"),
-        rpc_url=os.environ.get("RPC_URL") or None,
-    )
+    # Nœud RPC résolu à l'appel (roue de secours `app/nodes.py`).
+    client = nodes.make_cli()
     address = client.derive_address(seed)
     conn.execute(
         "INSERT INTO wallets (user_id, address, label, seed_encrypted, created_at)"

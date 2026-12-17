@@ -27,10 +27,11 @@ import auth
 import crypto
 import db
 import mailer
+import nodes
 import rpc_bridge
-from g1cli import G1Cli, G1CliError
+from g1cli import G1CliError
 
-APP_VERSION = "0.9.0-edition-virement"
+APP_VERSION = "1.0.0-g1"
 SERVICE_NAME = "g1-virements"
 
 # Préfixe public lorsque le service est publié sous un sous-chemin
@@ -45,11 +46,16 @@ PUBLIC_BASE_URL = (os.environ.get("PUBLIC_BASE_URL") or "").rstrip("/")
 BASE_DIR = Path(__file__).resolve().parent
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 
-g1cli = G1Cli(
-    binary=os.environ.get("G1CLI_BIN", "/usr/local/bin/g1cli"),
-    network=os.environ.get("G1_NETWORK", "gtest"),
-    rpc_url=os.environ.get("RPC_URL") or None,
-)
+# Client Ğ1cli : le nœud RPC est résolu à CHAQUE appel par la roue de secours
+# (`app/nodes.py`) — liste ordonnée, cache court et bascule automatique sur
+# échec réseau. Aucune connexion n'est ouverte ici.
+g1cli = nodes.make_cli()
+
+# Libellés du réseau courant : le service est identique sur ĞTest et sur Ğ1
+# mainnet, seuls le binaire (choisi par G1_NETWORK) et ces libellés changent.
+NETWORK_NAME = os.environ.get("G1_NETWORK", "gtest").strip().lower()
+NETWORK_SHORT = "Ğ1" if NETWORK_NAME in ("g1", "mainnet") else "ĞTest"
+COIN = "Ğ1" if NETWORK_NAME in ("g1", "mainnet") else "ĞT"
 
 _system_cache: dict[str, object] = {"at": 0.0, "value": None}
 SYSTEM_TTL = 30.0
@@ -75,7 +81,10 @@ def _csrf_ok(user: dict, token: str) -> bool:
 
 def _ctx(request: Request, user: dict | None, **extra: object) -> dict:
     base = {"request": request, "base": BASE_PATH, "version": APP_VERSION,
-            "user": user, "service": SERVICE_NAME}
+            "user": user, "service": SERVICE_NAME,
+            "network": NETWORK_SHORT, "coin": COIN,
+            # Nœud actif SANS sonde : `cached_url()` ne lit que le cache mémoire.
+            "node": nodes.cached_url() or (os.environ.get("RPC_URL") or "")}
     base.update(extra)
     return base
 
@@ -209,6 +218,9 @@ def _bootstrap_admin() -> None:
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     db.init_db()
+    # Amorce la liste des nœuds depuis `RPC_NODES` au premier démarrage
+    # (idempotent : une liste ajustée depuis l'interface n'est pas écrasée).
+    nodes.seed_from_env()
     asyncio.create_task(rpc_bridge.serve())
     await asyncio.sleep(0)
     await asyncio.to_thread(_bootstrap_admin)
@@ -319,6 +331,9 @@ def system_info(request: Request) -> dict[str, object]:
     return {
         "service": SERVICE_NAME, "version": APP_VERSION,
         "network": g1cli.network, "rpc_url": g1cli.rpc_url,
+        # Roue de secours : nœud retenu et état de la liste (aucune sonde ici).
+        "active_node": nodes.cached_url(),
+        "nodes": nodes.summary(),
         "data_dir": str(Path(os.environ.get("DATA_DIR", "/data"))),
         "master_key_configured": bool(os.environ.get("MASTER_KEY")),
         "base_path": BASE_PATH or "/",
@@ -833,6 +848,99 @@ def admin_revoke_invitation(request: Request, invitation_id: int, csrf: str = Fo
     return _render_users(request, user, notice=f"Invitation pour {row['email']} révoquée.")
 
 
+# ── Nœuds RPC : roue de secours (liste ordonnée, bascule automatique) ───────
+def _render_nodes(request: Request, user: dict, *, probed: list | None = None,
+                  **extra: object) -> HTMLResponse:
+    rows = probed if probed is not None else nodes.summary()
+    return templates.TemplateResponse(
+        request, "nodes.html",
+        _ctx(request, user, nodes=rows, active=nodes.cached_url(),
+             rpc_url_env=os.environ.get("RPC_URL") or "",
+             probe_timeout=nodes.PROBE_TIMEOUT, cache_ttl=nodes.CACHE_TTL,
+             cooldown=nodes.FAILURE_COOLDOWN, genesis=nodes.GENESIS_G1, **extra),
+    )
+
+
+@app.get("/admin/nodes", response_class=HTMLResponse)
+def admin_nodes(request: Request):
+    """Liste ordonnée des nœuds RPC et nœud actuellement retenu."""
+    user, redirect = _admin_guard(request)
+    if redirect:
+        return redirect
+    return _render_nodes(request, user)
+
+
+@app.post("/admin/nodes", response_class=HTMLResponse)
+def admin_node_add(request: Request, url: str = Form(""), csrf: str = Form(...)):
+    user, redirect = _admin_guard(request)
+    if redirect:
+        return redirect
+    if not _csrf_ok(user, csrf):
+        return _render_nodes(request, user, error="Jeton CSRF invalide.")
+    ok, message = nodes.add_node(url)
+    if not ok:
+        return _render_nodes(request, user, error=message)
+    probed = nodes.status_all()          # sonde immédiate : l'admin voit l'état
+    added = next((n for n in probed if n["url"] == url.strip()), None) or {}
+    if added.get("last_error"):
+        return _render_nodes(request, user, probed=probed,
+                             error=f"{message} — mais la sonde échoue : {added['last_error']}")
+    return _render_nodes(
+        request, user, probed=probed,
+        notice=(f"{message} — sonde OK ({added.get('latency_ms')} ms, "
+                f"bloc {added.get('block')}, {added.get('symbol')})."))
+
+
+@app.post("/admin/nodes/{node_id}/toggle", response_class=HTMLResponse)
+def admin_node_toggle(request: Request, node_id: int, csrf: str = Form(...)):
+    user, redirect = _admin_guard(request)
+    if redirect:
+        return redirect
+    if not _csrf_ok(user, csrf):
+        return _render_nodes(request, user, error="Jeton CSRF invalide.")
+    ok, message = nodes.toggle_node(node_id)
+    return _render_nodes(request, user, **({"notice" if ok else "error": message}))
+
+
+@app.post("/admin/nodes/{node_id}/move", response_class=HTMLResponse)
+def admin_node_move(request: Request, node_id: int, delta: int = Form(0),
+                    csrf: str = Form(...)):
+    user, redirect = _admin_guard(request)
+    if redirect:
+        return redirect
+    if not _csrf_ok(user, csrf):
+        return _render_nodes(request, user, error="Jeton CSRF invalide.")
+    ok, message = nodes.move_node(node_id, 1 if delta >= 0 else -1)
+    return _render_nodes(request, user, **({"notice" if ok else "error": message}))
+
+
+@app.post("/admin/nodes/{node_id}/delete", response_class=HTMLResponse)
+def admin_node_delete(request: Request, node_id: int, csrf: str = Form(...)):
+    user, redirect = _admin_guard(request)
+    if redirect:
+        return redirect
+    if not _csrf_ok(user, csrf):
+        return _render_nodes(request, user, error="Jeton CSRF invalide.")
+    ok, message = nodes.delete_node(node_id)
+    return _render_nodes(request, user, **({"notice" if ok else "error": message}))
+
+
+@app.post("/admin/nodes/test", response_class=HTMLResponse)
+def admin_nodes_test(request: Request, csrf: str = Form(...)):
+    """Sonde TOUS les nœuds maintenant (le nœud actif peut changer)."""
+    user, redirect = _admin_guard(request)
+    if redirect:
+        return redirect
+    if not _csrf_ok(user, csrf):
+        return _render_nodes(request, user, error="Jeton CSRF invalide.")
+    probed = nodes.status_all()
+    up = sum(1 for n in probed if not n.get("last_error"))
+    return _render_nodes(
+        request, user, probed=probed,
+        notice=(f"Sonde terminée : {up}/{len(probed)} nœud(s) joignable(s) — "
+                f"nœud actif : {nodes.cached_url() or 'aucun'}."))
+
+
 @app.exception_handler(404)
 async def not_found(request: Request, _exc) -> JSONResponse:
     return JSONResponse({"detail": "not found", "base_path": BASE_PATH or "/"}, status_code=404)
@@ -948,7 +1056,7 @@ def _human_result(result: dict) -> str:
         detail = ""
     label = _status_label(status)
     if status == "dry_run":
-        label += ", aucun ĞT transféré"
+        label += f", aucun {COIN} transféré"
     # Évite les redondances du type « déjà exécuté — déjà exécuté pour cette échéance ».
     if detail and (detail.lower() in label.lower() or label.lower() in detail.lower()):
         detail = ""

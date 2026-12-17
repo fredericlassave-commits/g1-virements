@@ -13,10 +13,15 @@ from zoneinfo import ZoneInfo
 
 import crypto
 import db
+import nodes
 import ud_value
-from g1cli import G1Cli, G1CliError, MILLIUD_PER_CENTIUD
+from g1cli import G1CliError, MILLIUD_PER_CENTIUD
 
 EXECUTION_MODE = os.environ.get("EXECUTION_MODE", "dry_run").strip().lower()
+# Symbole de la monnaie du réseau courant : « Ğ1 » sur mainnet, « ĞT » sur ĞTest.
+# Les messages journalisés en base (executions.message) emploient ce symbole.
+COIN = ("Ğ1" if os.environ.get("G1_NETWORK", "gtest").strip().lower() in ("g1", "mainnet")
+        else "ĞT")
 SUPPORTS_COMMENT = os.environ.get("G1CLI_COMMENT", "0") == "1"
 # Dépôt existentiel : un compte ne peut exister qu'avec au moins ce montant.
 # Constaté sur ĞTest le 09/12/2026 (100 centimes = 1.00 ĞT).
@@ -31,12 +36,9 @@ _MOIS_FR = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet",
 PARIS = ZoneInfo("Europe/Paris")
 
 
-def g1cli() -> G1Cli:
-    return G1Cli(
-        binary=os.environ.get("G1CLI_BIN", "/usr/local/bin/g1cli"),
-        network=os.environ.get("G1_NETWORK", "gtest"),
-        rpc_url=os.environ.get("RPC_URL") or None,
-    )
+def g1cli():
+    """Client Ğ1cli : le nœud RPC est résolu à CHAQUE appel (roue de secours)."""
+    return nodes.make_cli()
 
 
 # ── Échéances ───────────────────────────────────────────────────────────────
@@ -84,7 +86,7 @@ def format_amount(amount: int | None, unit: str | None) -> str:
         return "—"
     if unit == "ud":
         return f"{amount / 100:.2f} DU"
-    return f"{amount / 100:.2f} ĞT"
+    return f"{amount / 100:.2f} {COIN}"
 
 
 # ── Balises dynamiques du libellé ───────────────────────────────────────────
@@ -194,8 +196,8 @@ def _process(conn, t, day: date, dry_run: bool, trigger: str) -> dict:
 
     # Contrôle de solde en ĞT (directement fiable).
     if unit == "g1" and balance is not None and balance < amount:
-        msg = (f"solde insuffisant : {balance / 100:.2f} ĞT disponibles "
-               f"< {amount / 100:.2f} ĞT requis")
+        msg = (f"solde insuffisant : {balance / 100:.2f} {COIN} disponibles "
+               f"< {amount / 100:.2f} {COIN} requis")
         _record(conn, tid, due, "insufficient", amount=amount, unit=unit,
                 balance=balance, message=msg, source=trigger, label=label)
         return {"status": "insufficient", "message": msg}
@@ -205,13 +207,16 @@ def _process(conn, t, day: date, dry_run: bool, trigger: str) -> dict:
     # on-chain ; s'il est illisible (RPC absent — cas Ğ1 mainnet), on ne
     # pré-contrôle pas et le runtime reste seul juge.
     if unit == "ud" and balance is not None:
-        ud = ud_value.current_ud_centimes(os.environ.get("RPC_URL") or None)
+        # Le DU est lu sur le NŒUD ACTIF (roue de secours) : sur Ğ1 mainnet il
+        # n'existe pas de pont RPC local, la lecture passe donc par le nœud
+        # public retenu. Illisible ⇒ pas de pré-contrôle, le runtime juge.
+        ud = ud_value.current_ud_centimes(nodes.rpc_url())
         if ud:
             required = amount * MILLIUD_PER_CENTIUD * ud // 1000
             if balance < required:
-                msg = (f"solde insuffisant : {balance / 100:.2f} ĞT disponibles "
-                       f"< {required / 100:.2f} ĞT requis ({amount / 100:.2f} DU, "
-                       f"DU = {ud / 100:.2f} ĞT)")
+                msg = (f"solde insuffisant : {balance / 100:.2f} {COIN} disponibles "
+                       f"< {required / 100:.2f} {COIN} requis ({amount / 100:.2f} DU, "
+                       f"DU = {ud / 100:.2f} {COIN})")
                 _record(conn, tid, due, "insufficient", amount=amount, unit=unit,
                         balance=balance, message=msg, source=trigger, label=label)
                 return {"status": "insufficient", "message": msg}
@@ -226,14 +231,14 @@ def _process(conn, t, day: date, dry_run: bool, trigger: str) -> dict:
             dest_total = None
         if dest_total == 0:
             msg = (f"destinataire jamais crédité : il doit recevoir au moins "
-                   f"{EXISTENTIAL_DEPOSIT / 100:.2f} ĞT (dépôt existentiel), "
-                   f"or {amount / 100:.2f} ĞT est prévu")
+                   f"{EXISTENTIAL_DEPOSIT / 100:.2f} {COIN} (dépôt existentiel), "
+                   f"or {amount / 100:.2f} {COIN} est prévu")
             _record(conn, tid, due, "below_deposit", amount=amount, unit=unit,
                     balance=balance, message=msg, source=trigger, label=label)
             return {"status": "below_deposit", "message": msg}
 
     if dry_run:
-        msg = "simulation : aucun ĞT transféré"
+        msg = f"simulation : aucun {COIN} transféré"
         _record(conn, tid, due, "dry_run", amount=amount, unit=unit, balance=balance,
                 message=msg, source=trigger, label=label)
         return {"status": "dry_run", "message": msg}

@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+{% block title %}Nœuds RPC — Ğ1 Virements{% endblock %}
+{% block content %}
+<section class="card">
+  <h1>Nœuds RPC {{ network }}</h1>
+  <p class="muted small">Roue de secours : avant chaque lecture de solde, pré-contrôle du DU ou
+    virement, le service essaie les nœuds <strong>dans l'ordre ci-dessous</strong> et retient le
+    premier qui répond (sonde de {{ probe_timeout }} s, résultat conservé {{ cache_ttl }} s).
+    Si une opération échoue pour une raison réseau, il bascule aussitôt sur le suivant ; le nœud
+    fautif est mis en quarantaine {{ cooldown }} s.</p>
+  <p>Nœud actif :
+    {% if active %}<span class="mono">{{ active }}</span>
+    {% else %}<em>aucun pour l'instant</em>{% endif %}</p>
+  {% if not nodes %}
+  <p class="muted small">Liste vide : le service utilise
+    <span class="mono">{{ rpc_url_env or 'les endpoints intégrés de Ğ1cli' }}</span>.
+    {% if not rpc_url_env %}Or `g1cli` n'a <strong>aucun repli</strong> sur ses endpoints intégrés :
+    ajoutez au moins deux nœuds ci-dessous.{% endif %}</p>
+  {% endif %}
+  <form method="post" action="{{ base }}/admin/nodes/test" class="inline">
+    <input type="hidden" name="csrf" value="{{ user.csrf }}">
+    <button type="submit">Tester tous les nœuds maintenant</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2>Liste ordonnée ({{ nodes|length }})</h2>
+  {% if nodes %}
+  <table>
+    <thead>
+      <tr><th>#</th><th>Nœud</th><th>État</th><th>Latence</th><th>Dernier succès (UTC)</th>
+        <th>Dernière erreur</th><th>Ordre</th><th></th></tr>
+    </thead>
+    <tbody>
+    {% for n in nodes %}
+      <tr class="{{ '' if n.is_enabled else 'off' }}">
+        <td>{{ n.position + 1 }}</td>
+        <td class="mono">{{ n.url }}
+          {% if n.is_active %}<span class="badge ok">actif</span>{% endif %}
+          {% if n.quarantined %}<span class="badge ko">quarantaine</span>{% endif %}</td>
+        <td>{{ 'activé' if n.is_enabled else 'désactivé' }}</td>
+        <td>{{ (n.latency_ms ~ ' ms') if n.latency_ms else '—' }}</td>
+        <td class="muted small">{{ n.last_ok_at or '—' }}</td>
+        <td class="muted small">{{ n.last_error or '—' }}</td>
+        <td>
+          <form method="post" action="{{ base }}/admin/nodes/{{ n.id }}/move" class="inline">
+            <input type="hidden" name="csrf" value="{{ user.csrf }}">
+            <input type="hidden" name="delta" value="-1">
+            <button type="submit" class="linkbtn" title="Remonter">↑</button>
+          </form>
+          <form method="post" action="{{ base }}/admin/nodes/{{ n.id }}/move" class="inline">
+            <input type="hidden" name="csrf" value="{{ user.csrf }}">
+            <input type="hidden" name="delta" value="1">
+            <button type="submit" class="linkbtn" title="Descendre">↓</button>
+          </form>
+        </td>
+        <td>
+          <form method="post" action="{{ base }}/admin/nodes/{{ n.id }}/toggle" class="inline">
+            <input type="hidden" name="csrf" value="{{ user.csrf }}">
+            <button type="submit" class="linkbtn">{{ 'Désactiver' if n.is_enabled else 'Activer' }}</button>
+          </form>
+          <form method="post" action="{{ base }}/admin/nodes/{{ n.id }}/delete" class="inline">
+            <input type="hidden" name="csrf" value="{{ user.csrf }}">
+            <button type="submit" class="linkbtn danger">Retirer</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">Aucun nœud enregistré.</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Ajouter un nœud</h2>
+  <p class="muted small">URL <span class="mono">wss://</span> d'un nœud Duniter v2s {{ network }}.
+    Un nœud dont le genesis diffère de celui de Ğ1 est refusé par la sonde
+    (attendu : <span class="mono">{{ genesis[:20] }}…</span>). Le nœud est testé immédiatement
+    après l'ajout.</p>
+  <form method="post" action="{{ base }}/admin/nodes" class="row wrap">
+    <input type="hidden" name="csrf" value="{{ user.csrf }}">
+    <input name="url" placeholder="wss://exemple.tld/ws" size="42" required>
+    <button type="submit" class="primary">Ajouter et tester</button>
+  </form>
+  <p class="muted small">La liste peut aussi être amorcée par la variable
+    <span class="mono">RPC_NODES</span> (URL séparées par des virgules) : elle n'est lue qu'au
+    premier démarrage, et uniquement si la liste est vide.</p>
+</section>
+{% endblock %}

@@ -6,7 +6,7 @@
   {% if wallet %}
   <div class="wallet">
     <div>
-      <p class="muted">Adresse publique ĞTest — alimentez ce compte depuis Ğecko :</p>
+      <p class="muted">Adresse publique {{ network }} — alimentez ce compte depuis Ğecko :</p>
       <p class="address">{{ wallet.address }}</p>
       <p class="muted small">Libellé : {{ wallet.label or '—' }}</p>
       {% if balance and balance.total_balance is defined %}

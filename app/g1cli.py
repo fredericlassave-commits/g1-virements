@@ -55,6 +55,16 @@ class G1Cli:
     # ── Construction de la ligne de commande ────────────────────────────────
     def _base_args(self) -> list[str]:
         # ⚠️ Dans Ğ1cli 0.6.1, `--network` et `--url` sont MUTUELLEMENT EXCLUSIFS.
+        #
+        # Constat du 17/12/2026 sur le build Ğ1 mainnet 1.0.0-RC2 (les deux
+        # options y coexistent désormais, mais on conserve la forme `-u` seul,
+        # compatible avec les DEUX builds) :
+        #   - `-u wss://…` seul   ⇒ fonctionne (balance, indexer vérifiés) ;
+        #   - `-n g1` seul        ⇒ ÉCHOUE dès que le premier endpoint intégré
+        #     est injoignable, SANS repli :
+        #     {"error_type":"Duniter","error":"can not connect to duniter wss://g1.axiom-team.fr/ws"}
+        # C'est la raison d'être de la roue de secours `app/nodes.py`, qui
+        # résout l'URL passée ici (`rpc_url`) et bascule sur le nœud suivant.
         args = [self.binary, "-o", "json"]
         if self.rpc_url:
             args += ["-u", self.rpc_url]

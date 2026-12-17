@@ -13,7 +13,8 @@
   <nav>
     <a href="{{ base }}/dashboard">Tableau de bord</a>
     <a href="{{ base }}/transfers">Virements</a>
-    {% if user.r == 'admin' %}<a href="{{ base }}/admin/users">Utilisateurs</a>{% endif %}
+    {% if user.r == 'admin' %}<a href="{{ base }}/admin/users">Utilisateurs</a>
+    <a href="{{ base }}/admin/nodes">Nœuds RPC</a>{% endif %}
     <form method="post" action="{{ base }}/logout" class="inline">
       <input type="hidden" name="csrf" value="{{ user.csrf }}">
       <button type="submit" class="linkbtn">Déconnexion ({{ user.u }})</button>
@@ -27,7 +28,9 @@
   {% block content %}{% endblock %}
 </main>
 <footer>
-  Service de virements Ğ1 — réseau <strong>ĞTest</strong> · {{ service }} v{{ version }}
+  Service de virements {{ network }} · {{ service }} v{{ version }}
+  {% if node %}<br><span class="muted small">Nœud RPC actif :
+    <span class="mono">{{ node }}</span></span>{% endif %}
 </footer>
 </body>
 </html>

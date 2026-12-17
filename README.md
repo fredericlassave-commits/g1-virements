@@ -8,7 +8,7 @@ Chaque utilisateur dispose de son **propre portefeuille isolé**. Le service est
 pensé pour être publié derrière un reverse proxy HTTPS, sans rien à installer
 côté utilisateurs.
 
-**Version applicative** : `0.9.0-edition-virement` (exposée par `/api/system`).
+**Version applicative** : `1.0.0-g1` (exposée par `/api/system`).
 
 ---
 
@@ -84,6 +84,22 @@ côté utilisateurs.
 Le mode actif est rappelé en permanence par un **bandeau** dans l'interface.
 Le passage en `live` est une décision explicite.
 
+### Résilience RPC — roue de secours des nœuds
+- **Liste ordonnée de nœuds `wss://`** (`RPC_NODES`), persistée en base et
+  modifiable depuis l'interface d'administration **`/admin/nodes`**.
+- Avant chaque **lecture de solde**, **pré-contrôle du DU** ou **virement**, le
+  service sonde les nœuds **dans l'ordre** (timeout 3 s) et retient le premier
+  qui répond ; le résultat est mis en cache 60 s.
+- **Bascule automatique** sur le nœud suivant si une opération échoue pour une
+  raison *réseau*, avec mise en quarantaine 30 s du nœud fautif. Une erreur
+  *métier* (solde insuffisant, dépôt existentiel…) n'est jamais rejouée : un
+  autre nœud rendrait le même verdict.
+- **Garde-fou de chaîne** : un nœud dont le *genesis* diffère de celui de Ğ1 est
+  refusé — on ne signe pas une transaction sur la mauvaise chaîne.
+- **Pourquoi c'est indispensable** : `g1cli` **n'a aucun repli** entre ses
+  endpoints publics intégrés. `g1cli -n g1 …` échoue dès que le *premier*
+  d'entre eux est injoignable, alors que les autres répondent très bien.
+
 ### Intégration
 - **API Home Assistant** `GET /api/ha/state`, protégée par un jeton partagé
   (`HA_API_TOKEN`), qui renvoie un état consolidé (soldes, virements actifs,
@@ -107,13 +123,23 @@ Le passage en `live` est une décision explicite.
                                     Ğ1cli (sous-processus PTY)
                                              │  seed écrit sur le pseudo-terminal
                                              ▼
-                              pont RPC local 127.0.0.1:9944 (dans le conteneur)
+                       app/nodes.py — sonde 3 s, cache 60 s, bascule automatique
                                              │
-                                             ▼
-                                   nœud Duniter v2s (WebSocket RPC)
+                        ┌────────────────────┴─────────────────────┐
+                        ▼                                          ▼
+     wss://… (Ğ1 mainnet : nœuds publics)        pont RPC local 127.0.0.1:9944
+                                                 (ĞTest : ws:// non-loopback refusé)
+                                                              │
+                                                              ▼
+                                                   nœud Duniter v2s local
 ```
 
-### Pourquoi un pont RPC local est nécessaire
+### Pourquoi un pont RPC local est nécessaire… en ĞTest seulement
+
+> **Ğ1 mainnet** : les nœuds publics sont exposés en **`wss://`** (TLS). Le refus
+> ci-dessous ne vise que `ws://` non-loopback : **aucun pont n'est nécessaire**,
+> et `RPC_URL` doit rester **vide** pour que la roue de secours `RPC_NODES`
+> prenne la main.
 
 Ğ1cli s'appuie sur `subxt`, qui **refuse toute URL `ws://` non-loopback** :
 
@@ -154,7 +180,7 @@ dérive de `MASTER_KEY`.
 | Prérequis | Détail |
 |---|---|
 | **Docker Engine** + **Docker Compose v2** | `docker compose version` doit répondre. |
-| **Accès RPC à un nœud Duniter v2s** | Nœud **ĞTest** ou **Ğ1 mainnet**, joignable en WebSocket (`ws://` en réseau Docker, `wss://` à distance). |
+| **Accès RPC à un nœud Duniter v2s** | Nœud **ĞTest** local (`ws://`, via le pont) **ou** nœuds **Ğ1 mainnet** publics (`wss://`, aucun nœud local requis — liste `RPC_NODES`). |
 | Architecture | `linux/amd64` (binaires Ğ1cli x86-64 fournis). |
 | Espace disque | ≈ 2 Go (dont ≈ 62 Mo de binaires Ğ1cli dans l'image). |
 | Optionnel | Un serveur **SMTP** (invitations et mot de passe oublié), une instance **Home Assistant**. |
@@ -176,8 +202,9 @@ chmod 600 .env
 # 3. Générer la clé maîtresse et la reporter dans .env (MASTER_KEY=...)
 python3 -c "import secrets; print(secrets.token_urlsafe(48))"
 
-# 4. Renseigner au minimum G1_NETWORK, RPC_URL / RPC_BRIDGE_TARGET_HOST,
-#    G1_DATA_DIR et PUBLIC_BASE_URL
+# 4. Renseigner au minimum G1_NETWORK, G1_DATA_DIR et PUBLIC_BASE_URL.
+#    En Ğ1 mainnet : RPC_URL= (vide) et RPC_NODES=wss://…,wss://…,wss://…
+#    En ĞTest local : RPC_URL=ws://127.0.0.1:9944 + RPC_BRIDGE_TARGET_HOST
 $EDITOR .env
 
 # 5. Créer le répertoire de données avec le bon propriétaire (UID du conteneur)
@@ -190,7 +217,10 @@ docker compose up -d
 
 # 7. Vérifier
 curl -s http://127.0.0.1:8086/healthz
-curl -s http://127.0.0.1:8086/api/system
+curl -s http://127.0.0.1:8086/api/system   # → active_node, nodes, g1cli
+
+# 8. Se connecter en administrateur, puis ouvrir /admin/nodes : nœud actif,
+#    test de tous les nœuds, ajout / retrait / réordonnancement de la liste.
 ```
 
 L'interface est alors accessible sur <http://127.0.0.1:8086/> (le service
@@ -210,8 +240,14 @@ Le fichier livré suppose un nœud Duniter présent **sur le même hôte Docker*
   contre la création accidentelle d'un répertoire vide) ;
 - le port est publié sur `127.0.0.1:8086` uniquement.
 
-Pour un nœud **distant** exposé en TLS : renseignez `RPC_URL=wss://…` et le pont
-local n'est plus utilisé (il reste sans effet).
+Pour un ou plusieurs nœuds **distants** exposés en TLS — cas de **Ğ1 mainnet** :
+
+- laissez **`RPC_URL` vide** et renseignez **`RPC_NODES`** avec la liste ordonnée
+  des nœuds `wss://` séparés par des virgules
+  (`RPC_NODES=wss://g1.rendall.fr/ws,wss://g1.pini.fr/ws,wss://rpc.duniter.org`) ;
+- le pont local n'est plus utilisé (il reste démarré, sans effet) ;
+- la liste est **amorcée au premier démarrage**, puis se gère depuis
+  **`/admin/nodes`** : modifier `RPC_NODES` ensuite n'a plus d'effet.
 
 ### Créer le premier compte administrateur
 
@@ -245,8 +281,10 @@ Vue d'ensemble :
 | Variable | Défaut | Rôle |
 |---|---|---|
 | `G1_NETWORK` | `gtest` | Réseau cible : `gtest` ou `g1`. **Sélectionne le binaire Ğ1cli** (runtime figé à la compilation). |
-| `RPC_URL` | `ws://127.0.0.1:9944` | URL RPC WebSocket. Vide ⇒ endpoints publics par défaut du réseau. |
-| `RPC_BRIDGE_TARGET_HOST` | `duniter-gtest` | Nœud cible du pont RPC interne. |
+| `RPC_NODES` | *(vide)* | **Roue de secours** : liste ordonnée de nœuds `wss://` séparés par des virgules. Lue au **premier démarrage** seulement, puis gérée depuis `/admin/nodes`. |
+| `RPC_PROBE_TIMEOUT` | `3` | Délai maximal (s) de la sonde de joignabilité d'un nœud. |
+| `RPC_URL` | `ws://127.0.0.1:9944` | URL RPC unique. **Vide en Ğ1 mainnet** (la roue de secours prend la main) ; `ws://127.0.0.1:9944` = pont local en ĞTest. |
+| `RPC_BRIDGE_TARGET_HOST` | `duniter-gtest` | Nœud cible du pont RPC interne (ĞTest). |
 | `RPC_BRIDGE_TARGET_PORT` | `9944` | Port RPC du nœud. |
 | `EXECUTION_MODE` | `dry_run` | `dry_run` (simulation) ou `live` (virements réels). |
 | `SCHEDULE_HOUR` | `8` | Heure du passage quotidien du planificateur. |
@@ -296,16 +334,20 @@ docker compose exec g1-virements python manage.py create-user <identifiant> [adm
 docker compose exec g1-virements python manage.py reset-password <identifiant>
 ```
 
-L'interface d'administration (`/admin/users`) permet en outre d'inviter un
-utilisateur par courriel, de le promouvoir ou de l'activer/désactiver, et de
-révoquer une invitation en attente.
+L'interface d'administration permet en outre :
+
+- **`/admin/users`** — inviter un utilisateur par courriel, le promouvoir ou
+  l'activer/désactiver, révoquer une invitation en attente ;
+- **`/admin/nodes`** — voir le **nœud RPC actif**, tester tous les nœuds, en
+  ajouter (testé immédiatement à l'ajout), en retirer, les activer/désactiver et
+  les **réordonner**. L'ordre de la liste est l'ordre d'essai.
 
 ### Supervision
 
 | Point d'accès | Contenu |
 |---|---|
 | `GET /healthz` | Sonde de santé (utilisée par le `healthcheck` Compose). |
-| `GET /api/system` | Version, réseau, mode, état du planificateur, prochain passage, nœud RPC. |
+| `GET /api/system` | Version, réseau, mode, état du planificateur, prochain passage, **nœud RPC actif** (`active_node`) et état de la liste (`nodes`). |
 | `GET /api/ha/state` | État consolidé pour Home Assistant (jeton requis). |
 
 ### Sauvegardes
@@ -384,6 +426,13 @@ Sans jeton valide, `/api/ha/state` répond `401`.
   par `G1_NETWORK`.
 - **Build ĞTest `0.6.1`** : pas de `--comment` (libellé non inscrit on-chain),
   pas de `--dry-run` natif, et `--network` / `--url` sont mutuellement exclusifs.
+  Le build **Ğ1 `1.0.0-RC2`** accepte les deux ; le service n'utilise que `-u`,
+  seule forme compatible avec les deux builds.
+- **`g1cli` n'a aucun repli** entre ses endpoints publics intégrés : `-n g1` seul
+  échoue si le *premier* d'entre eux est injoignable. C'est exactement ce que la
+  roue de secours (`RPC_NODES` + `/admin/nodes`) compense.
+- **Les nœuds publics ne sont pas sous votre contrôle** : ils peuvent disparaître
+  ou être en maintenance. Gardez au moins **deux ou trois** entrées dans la liste.
 - **Le solde n'est pas immédiatement à jour** après un virement : comptez au
   moins un bloc de décalage avant toute relecture.
 - **Ğ1cli ne renvoie pas de hash de transaction** : la traçabilité repose sur le

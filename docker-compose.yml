@@ -43,10 +43,21 @@ services:
       # Ğ1cli/subxt REFUSE `ws://` non-loopback (erreur InsecureUrl) : on passe
       # par le pont TCP local du conteneur (app/rpc_bridge.py), qui relaie vers
       # le nœud via le réseau Docker. Voir README.md.
-      # `-` (et non `:-`) : RPC_URL défini mais VIDE ⇒ aucune URL n'est passée
-      # et Ğ1cli utilise les endpoints publics par défaut de `-n <réseau>`.
-      # C'est la forme à utiliser pour la bascule Ğ1 mainnet.
+      # `-` (et non `:-`) : RPC_URL défini mais VIDE ⇒ aucune URL n'est passée.
+      # ⚠️ Depuis la bascule Ğ1 (17/12/2026), laisser RPC_URL VIDE n'est plus
+      # suffisant : `g1cli` n'a AUCUN repli sur ses endpoints intégrés (il
+      # échoue dès que le premier est injoignable). Sur mainnet, RPC_URL reste
+      # vide et la sélection du nœud est assurée par RPC_NODES ci-dessous.
       RPC_URL: ${RPC_URL-ws://127.0.0.1:9944}
+      # ── Roue de secours des nœuds RPC (Ğ1 mainnet) ────────────────────────
+      # Liste ORDONNÉE d'URL `wss://` séparées par des virgules. Avant chaque
+      # lecture de solde / pré-contrôle du DU / virement, le service sonde les
+      # nœuds DANS CET ORDRE et retient le premier qui répond ; en cas d'échec
+      # réseau il bascule aussitôt sur le suivant. La liste n'est lue qu'au
+      # premier démarrage (table `rpc_nodes` vide), puis se gère depuis
+      # l'interface /admin/nodes. Voir app/nodes.py.
+      RPC_NODES: ${RPC_NODES:-}
+      RPC_PROBE_TIMEOUT: ${RPC_PROBE_TIMEOUT:-3}
       RPC_BRIDGE_TARGET_HOST: ${RPC_BRIDGE_TARGET_HOST:-duniter-gtest}
       RPC_BRIDGE_TARGET_PORT: "9944"
       MASTER_KEY: ${MASTER_KEY:?MASTER_KEY manquante dans .env}
