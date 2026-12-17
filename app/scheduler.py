@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 import crypto
 import db
 import nodes
+import substrate
 import ud_value
 from g1cli import G1CliError, MILLIUD_PER_CENTIUD
 
@@ -23,6 +24,16 @@ EXECUTION_MODE = os.environ.get("EXECUTION_MODE", "dry_run").strip().lower()
 COIN = ("Ğ1" if os.environ.get("G1_NETWORK", "gtest").strip().lower() in ("g1", "mainnet")
         else "ĞT")
 SUPPORTS_COMMENT = os.environ.get("G1CLI_COMMENT", "0") == "1"
+# Backend d'envoi des virements :
+#   `cli`    (défaut) — Ğ1cli, comportement historique, aucun mémo on-chain ;
+#   `native`          — substrate-interface, lot ATOMIQUE
+#                       Utility.batch_all(transfert + System.remark_with_event),
+#                       le libellé étant alors inscrit ON-CHAIN (donc public).
+# Voir app/substrate.py. Retour arrière : remettre `cli` + recréer le conteneur.
+TRANSFER_BACKEND = os.environ.get("TRANSFER_BACKEND", "cli").strip().lower()
+# En dry_run uniquement : faire valider la signature par le nœud
+# (`payment_queryInfo`) SANS rien diffuser. 0 = simulation purement locale.
+PREFLIGHT_ON_DRY_RUN = os.environ.get("DRY_RUN_PREFLIGHT", "0") == "1"
 # Dépôt existentiel : un compte ne peut exister qu'avec au moins ce montant.
 # Constaté sur ĞTest le 09/12/2026 (100 centimes = 1.00 ĞT).
 EXISTENTIAL_DEPOSIT = int(os.environ.get("EXISTENTIAL_DEPOSIT", "100"))
@@ -238,18 +249,49 @@ def _process(conn, t, day: date, dry_run: bool, trigger: str) -> dict:
             return {"status": "below_deposit", "message": msg}
 
     if dry_run:
-        msg = f"simulation : aucun {COIN} transféré"
+        detail = ""
+        # Pré-vol OPT-IN : on signe réellement le lot et on le fait valider par le
+        # nœud (`payment_queryInfo` vérifie TOUTES les signed extensions, dont
+        # CheckMetadataHash) sans rien diffuser. C'est le meilleur filet avant de
+        # passer en `live`.
+        if TRANSFER_BACKEND == "native" and PREFLIGHT_ON_DRY_RUN:
+            try:
+                seed = crypto.decrypt(t["seed_encrypted"]).decode()
+                info = nodes.with_failover(
+                    lambda url: substrate.preflight(
+                        url, seed, t["wallet_address"], t["recipient"], amount,
+                        unit, keep_alive, label),
+                    error_class=substrate.NativeTransferError,
+                )
+                detail = (f" ; signature validée par le nœud ({info['size']} o, "
+                          f"frais {int(info['fee']) / 100:.2f} {COIN})")
+            except Exception as exc:  # noqa: BLE001 — on journalise le refus
+                msg = f"simulation : pré-vol natif refusé — {exc}"
+                _record(conn, tid, due, "error", amount=amount, unit=unit,
+                        balance=balance, message=msg, source=trigger, label=label)
+                return {"status": "error", "message": msg}
+        msg = f"simulation : aucun {COIN} transféré{detail}"
         _record(conn, tid, due, "dry_run", amount=amount, unit=unit, balance=balance,
                 message=msg, source=trigger, label=label)
         return {"status": "dry_run", "message": msg}
 
     try:
         seed = crypto.decrypt(t["seed_encrypted"]).decode()
-        result = g1cli().transfer(
-            seed, t["recipient"], amount, use_ud=(unit == "ud"),
-            keep_alive=keep_alive,
-            comment=(label if SUPPORTS_COMMENT else None),
-        )
+        if TRANSFER_BACKEND == "native":
+            # URL résolue par la roue de secours ; le nœud qui a réellement servi
+            # est mémorisé par `with_failover` (affichage, /api/system).
+            result = nodes.with_failover(
+                lambda url: substrate.transfer_with_remark(
+                    url, seed, t["wallet_address"], t["recipient"], amount, unit,
+                    keep_alive=keep_alive, label=label),
+                error_class=substrate.NativeTransferError,
+            )
+        else:
+            result = g1cli().transfer(
+                seed, t["recipient"], amount, use_ud=(unit == "ud"),
+                keep_alive=keep_alive,
+                comment=(label if SUPPORTS_COMMENT else None),
+            )
         tx_hash = None
         if isinstance(result, dict):
             tx_hash = (result.get("tx_hash") or result.get("extrinsic_hash")
@@ -259,8 +301,10 @@ def _process(conn, t, day: date, dry_run: bool, trigger: str) -> dict:
                 balance=balance,
                 message=(None if tx_hash else f"réponse du client : {raw}"),
                 source=trigger, label=label)
-        return {"status": "ok", "message": f"transféré (tx {tx_hash or 'sans hash retourné'})"}
-    except (G1CliError, ValueError) as exc:
+        return {"status": "ok",
+                "message": (f"transféré via {TRANSFER_BACKEND} "
+                            f"(tx {tx_hash or 'sans hash retourné'})")}
+    except (G1CliError, substrate.NativeTransferError, ValueError) as exc:
         _record(conn, tid, due, "error", amount=amount, unit=unit, balance=balance,
                 message=str(exc), source=trigger, label=label)
         return {"status": "error", "message": str(exc)}

@@ -71,6 +71,9 @@ TRANSPORT_HINTS: tuple[str, ...] = (
     "reset by peer", "dns", "io error", "os error", "transport",
     "websocket", "handshake", "closed", "refused", "insecureurl",
     "no route", "unexpected eof",
+    # Fragments propres à substrate-interface / websocket-client (envoi natif).
+    "ssl", "tls", "certificate", "name or service not known",
+    "temporary failure", "bad handshake", "connect call failed",
 )
 
 # ── État mémoire (par processus) ────────────────────────────────────────────
@@ -418,9 +421,54 @@ def failover_urls() -> list[str | None]:
 
 
 def is_transport_error(exc: BaseException) -> bool:
-    """True si l'erreur justifie d'essayer un AUTRE nœud."""
+    """True si l'erreur justifie d'essayer un AUTRE nœud.
+
+    Le marqueur `transport` est posé par `substrate.NativeTransportError` : sans
+    lui, la bascule dépendrait du seul libellé du message.
+    """
+    if getattr(exc, "transport", False):
+        return True
     message = str(exc).lower()
     return any(hint in message for hint in TRANSPORT_HINTS)
+
+
+def with_failover(operation, *, error_class: type[BaseException] = RuntimeError):
+    """Exécute `operation(url)` sur chaque nœud jusqu'à un succès.
+
+    Une erreur **réseau** fait essayer le nœud suivant (le fautif passe en
+    quarantaine `FAILURE_COOLDOWN` secondes) ; une erreur **métier** est
+    propagée aussitôt, car un autre nœud rendrait le même verdict. Le nœud qui a
+    réellement servi est mémorisé, pour que l'affichage suive les bascules.
+
+    `FailoverG1Cli` reste le chemin de Ğ1cli (sous-processus) ; ce helper sert à
+    l'envoi **natif** (`app/substrate.py`), qui a besoin d'une URL et non d'un
+    binaire. `operation` reçoit l'URL retenue (`None` si aucune liste n'est
+    définie : à l'appelant de refuser ce cas).
+    """
+    last: BaseException | None = None
+    tried: set = set()
+    for url in failover_urls():
+        if url in tried:
+            continue
+        tried.add(url)
+        try:
+            result = operation(url)
+        except Exception as exc:  # noqa: BLE001 — classé immédiatement après
+            if not is_transport_error(exc):
+                raise
+            last = exc
+            invalidate(url)
+            print(f"[nodes] nœud injoignable ({url or 'endpoints intégrés'}) : "
+                  f"{exc} — bascule sur le suivant", flush=True)
+            continue
+        if url:
+            _cache["url"] = url
+            _cache["at"] = time.time()
+            _failures.pop(url, None)
+        return result
+    if last is not None:
+        raise last
+    raise error_class("aucun nœud RPC disponible")
 
 
 def summary() -> list[dict[str, Any]]:

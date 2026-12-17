@@ -58,6 +58,21 @@ services:
       # l'interface /admin/nodes. Voir app/nodes.py.
       RPC_NODES: ${RPC_NODES:-}
       RPC_PROBE_TIMEOUT: ${RPC_PROBE_TIMEOUT:-3}
+      # ── Envoi des virements ───────────────────────────────────────────────
+      # cli (défaut) = Ğ1cli, comportement historique, AUCUN mémo on-chain.
+      # native = substrate-interface : lot ATOMIQUE
+      #   Utility.batch_all(transfert + System.remark_with_event) — le libellé
+      #   est alors inscrit ON-CHAIN et devient PUBLIC (visible dans Ğecko).
+      # Retour arrière : remettre `cli`, puis recréer le conteneur.
+      TRANSFER_BACKEND: ${TRANSFER_BACKEND:-cli}
+      # Préfixe SS58 de Ğ1 (relevé le 17/12/2026). NE PAS MODIFIER.
+      SS58_FORMAT: ${SS58_FORMAT:-4450}
+      # Taille maximale du mémo on-chain, en octets (libellé tronqué au-delà).
+      REMARK_MAX_BYTES: ${REMARK_MAX_BYTES:-256}
+      # Validité de la signature, en blocs (64 ≈ 10 minutes).
+      SUBSTRATE_ERA_PERIOD: ${SUBSTRATE_ERA_PERIOD:-64}
+      # dry_run uniquement : valider la signature auprès du nœud sans diffuser.
+      DRY_RUN_PREFLIGHT: ${DRY_RUN_PREFLIGHT:-0}
       RPC_BRIDGE_TARGET_HOST: ${RPC_BRIDGE_TARGET_HOST:-duniter-gtest}
       RPC_BRIDGE_TARGET_PORT: "9944"
       MASTER_KEY: ${MASTER_KEY:?MASTER_KEY manquante dans .env}

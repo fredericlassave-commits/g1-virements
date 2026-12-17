@@ -84,6 +84,37 @@ côté utilisateurs.
 Le mode actif est rappelé en permanence par un **bandeau** dans l'interface.
 Le passage en `live` est une décision explicite.
 
+### Backend d'envoi et mémo on-chain
+| Valeur de `TRANSFER_BACKEND` | Effet |
+|---|---|
+| `cli` (**défaut**) | Envoi par **Ğ1cli**. Le libellé du virement reste **en base** et n'est **pas** inscrit on-chain. |
+| `native` | Envoi par **`substrate-interface`** : un **lot atomique** `Utility.batch_all(transfert + System.remark_with_event)`. Le libellé est inscrit **on-chain**. |
+
+Le runtime Duniter v2s n'a **aucun champ mémo** sur ses extrinsèques de transfert :
+le seul moyen d'inscrire un libellé dans la chaîne est de l'embarquer dans un
+**second appel du même lot**. C'est ce que fait le backend `native`, exactement
+comme **Ğecko** — vérifié le 17/12/2026 en comparant l'encodage produit aux
+extrinsèques réellement présents dans les blocs Ğ1 :
+
+```
+on-chain réel              : 00 07 a8 <texte>   ← System.remark_with_event
+System.remark              : 00 00 a8 <texte>   ← ne correspond pas
+```
+
+- `batch_all` est **tout-ou-rien** : jamais de transfert sans son mémo.
+- `System.remark_with_event` **émet un événement `System.Remarked`** — c'est ce qui
+  rend le libellé visible dans Ğecko et les explorateurs.
+- ⚠️ **Le libellé devient public et permanent.** N'y mettez aucune donnée que vous
+  ne voulez pas publier.
+- Les **lectures** (solde, DU, dérivation d'adresse) restent assurées par Ğ1cli :
+  seul l'**envoi** change. Retour arrière immédiat : remettre `cli` et recréer le
+  conteneur.
+- Le backend `native` renvoie un **vrai hash d'extrinsèque**, conservé dans
+  `executions.tx_hash` (Ğ1cli n'en fournissait aucun).
+- En `dry_run`, `DRY_RUN_PREFLIGHT=1` fait **signer et valider** le lot par le nœud
+  (`payment_queryInfo`, qui vérifie toutes les *signed extensions*, dont
+  `CheckMetadataHash`) **sans le diffuser** : le meilleur filet avant `live`.
+
 ### Résilience RPC — roue de secours des nœuds
 - **Liste ordonnée de nœuds `wss://`** (`RPC_NODES`), persistée en base et
   modifiable depuis l'interface d'administration **`/admin/nodes`**.
@@ -290,6 +321,16 @@ Vue d'ensemble :
 | `SCHEDULE_HOUR` | `8` | Heure du passage quotidien du planificateur. |
 | `TZ` | `Europe/Paris` | Fuseau du conteneur. |
 
+### Envoi des virements
+
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `TRANSFER_BACKEND` | `cli` | `cli` (Ğ1cli, libellé **hors** chaîne) ou `native` (lot atomique, libellé **inscrit on-chain**). |
+| `SS58_FORMAT` | `4450` | Préfixe SS58 de Ğ1. **Ne pas modifier** : le défaut 42 produirait de fausses adresses. |
+| `REMARK_MAX_BYTES` | `256` | Taille maximale du mémo on-chain (le libellé est tronqué au-delà). |
+| `SUBSTRATE_ERA_PERIOD` | `64` | Validité de la signature, en blocs (≈ 10 min). |
+| `DRY_RUN_PREFLIGHT` | `0` | `1` = en `dry_run`, valider la signature auprès du nœud **sans diffuser**. |
+
 ### Secrets et stockage
 
 | Variable | Défaut | Rôle |
@@ -433,17 +474,32 @@ Sans jeton valide, `/api/ha/state` répond `401`.
   roue de secours (`RPC_NODES` + `/admin/nodes`) compense.
 - **Les nœuds publics ne sont pas sous votre contrôle** : ils peuvent disparaître
   ou être en maintenance. Gardez au moins **deux ou trois** entrées dans la liste.
-- **Le solde n'est pas immédiatement à jour** après un virement : comptez au
-  moins un bloc de décalage avant toute relecture.
-- **Ğ1cli ne renvoie pas de hash de transaction** : la traçabilité repose sur le
-  solde et le nonce (`system_accountNextIndex`), lisibles via le pont RPC.
+- **Le solde relu n'est pas immédiatement à jour** après un virement : mesuré le
+  17/12/2026, la relecture via Ğ1cli affichait encore l'**ancien solde ~15 s**
+  après l'inclusion, alors que les **événements du bloc** prouvaient déjà le
+  transfert. Ne concluez jamais à un échec sur une seule relecture immédiate.
+- **Ğ1cli ne renvoie pas de hash de transaction** (backend `cli`) : la traçabilité
+  repose alors sur le solde et le nonce (`system_accountNextIndex`). Le backend
+  `native`, lui, renvoie un vrai hash, conservé dans `executions.tx_hash`.
 - **Dépôt existentiel = 1,00 Ğ** : vers un compte jamais crédité, le montant doit
   être ≥ 1,00 Ğ, sinon le runtime rejette la transaction (statut
   `below_deposit`).
 - **SQLite, un seul processus** : conçu pour un déploiement mono-instance
   (uvicorn sans `--workers`). Les compteurs d'anti-bruteforce sont en mémoire.
 - **Pas d'authentification à deux facteurs ni de multi-signature.**
-- **Aucun `--comment`** : `G1CLI_COMMENT` doit rester à `0`.
+- **Aucun `--comment`** : `G1CLI_COMMENT` doit rester à `0` — les binaires
+  embarqués ne connaissent pas cette option. Pour inscrire un libellé on-chain,
+  utilisez le backend `native`.
+- **Un mémo on-chain est public et permanent** : le libellé du virement est écrit
+  dans la chaîne et lisible par tous (Ğecko, explorateurs). Le runtime n'expose
+  aucune constante `MaxRemarkLength` : le libellé est donc **tronqué** à
+  `REMARK_MAX_BYTES` par précaution.
+- **Le backend `native` alourdit l'image d'environ 80 Mo** (`substrate-interface`
+  et ses dépendances compilées : `smoldot-light`, `py-ed25519-zebra-bindings`,
+  `py-sr25519-bindings`, `scalecodec`…). Mesuré : ~371 Mo → **452 Mo**.
+- **Le hash d'extrinsèque se calcule avec le préfixe de longueur** (`blake2_256`
+  des octets tels qu'ils figurent dans le bloc) — utile pour tout outillage de
+  vérification.
 
 ---
 

@@ -11,7 +11,11 @@ RUN apt-get update \
 WORKDIR /app
 
 COPY app/requirements.txt /app/requirements.txt
-RUN pip install --no-cache-dir -r /app/requirements.txt
+# `substrate-interface` tire des extensions Rust compilées (ed25519-zebra,
+# sr25519, scalecodec) : si aucune roue compatible n'existe pour cette
+# plateforme, on veut l'apprendre AU BUILD, pas au premier virement.
+RUN pip install --no-cache-dir -r /app/requirements.txt \
+ && python -c "import substrateinterface, ed25519_zebra, scalecodec; print('dépendances natives OK')"
 
 # Ğ1cli — DEUX builds, car le RUNTIME EST FIGÉ À LA COMPILATION : un binaire
 # « gtest » ne sait pas opérer sur Ğ1 mainnet, et inversement. L'option `-n` ne
